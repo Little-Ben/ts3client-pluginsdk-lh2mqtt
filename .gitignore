@@ -407,3 +407,5 @@ FodyWeavers.xsd
 *.out
 *.o
 *.swp
+
+lh2mqtt.zip

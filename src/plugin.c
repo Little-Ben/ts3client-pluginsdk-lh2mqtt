@@ -44,11 +44,15 @@ static int LocalTimeSafe(const time_t* t, struct tm* out) {
 #endif
 
 
-// set accordingly in project's postbuild event and in ts3plugin_version()
+// TS3 API version, used in project's postbuild event and in ts3plugin_version()
 //  + 3.6.0 requires API 26
 //  + 3.5.0 requires API 24
 //  + 3.3.0 requires API 23
 #define PLUGIN_API_VERSION 26
+
+// SUB_VERSION is the third part of plugin's version string (to be increased with each official release)
+// used in project's postbuild event and in ts3plugin_version()
+#define SUB_VERSION 3
 
 #define ANONYMIZED_SIZE 512
 #define PATH_BUFSIZE 512
@@ -60,6 +64,9 @@ static int LocalTimeSafe(const time_t* t, struct tm* out) {
 #define BIG_BUFSIZE 1024
 #define TS3LOG_BUFSIZE 2000
 #define SHELL_BUFSIZE 2000
+
+#define STRINGIFY(x) #x
+#define TOSTRING(x) STRINGIFY(x)
 
 static char* pluginID = NULL;
 
@@ -128,7 +135,7 @@ const char* ts3plugin_name()
 /* Plugin version */
 const char* ts3plugin_version()
 {
-    return "1.26.2";
+    return "1." TOSTRING(PLUGIN_API_VERSION) "." TOSTRING(SUB_VERSION);
 }
 
 /* Plugin API version. Must be the same as the clients API major version, else the plugin fails to load. */
