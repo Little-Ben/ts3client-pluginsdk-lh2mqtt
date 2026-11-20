@@ -44,12 +44,13 @@ static int LocalTimeSafe(const time_t* t, struct tm* out) {
 #endif
 
 
-#define PLUGIN_API_VERSION 26
 // set accordingly in project's postbuild event and in ts3plugin_version()
 //  + 3.6.0 requires API 26
 //  + 3.5.0 requires API 24
 //  + 3.3.0 requires API 23
+#define PLUGIN_API_VERSION 26
 
+#define ANONYMIZED_SIZE 512
 #define PATH_BUFSIZE 512
 #define COMMAND_BUFSIZE 128
 #define INFODATA_BUFSIZE 128
@@ -712,9 +713,9 @@ void ts3plugin_infoData(uint64 serverConnectionHandlerID, uint64 id, enum Plugin
 
     /// checkChar is the char that name needs to contain, so that name will be anonymized
     const char checkChar = '*';
-    size_t anonymizedSize = 512;
+    
     // if name contains checkChar, then name is anonymized via anonymize_name(), otherwise it is simply the unmodified name
-    char nameAnonymized[anonymizedSize]; 
+    char nameAnonymized[ANONYMIZED_SIZE];
     snprintf(nameAnonymized, PATH_BUFSIZE, "(anonym)");
 
     /* For demonstration purpose, display the name of the currently selected server, channel or client. */
@@ -743,7 +744,7 @@ void ts3plugin_infoData(uint64 serverConnectionHandlerID, uint64 id, enum Plugin
             return;
     }
 
-    anonymize_name(name, checkChar, "(anonym)", nameAnonymized, anonymizedSize);
+    anonymize_name(name, checkChar, "(anonym)", nameAnonymized, ANONYMIZED_SIZE);
 
     *data = (char*)malloc(INFODATA_BUFSIZE * sizeof(char));                   /* Must be allocated in the plugin! */
     snprintf(*data, INFODATA_BUFSIZE, "MQTT Name \"%s\"", nameAnonymized); /* bbCode is supported. HTML is not supported */
@@ -1074,9 +1075,9 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
 
     /// checkChar is the char that name needs to contain, so that name will be anonymized
     const char checkChar = '*';
-    size_t anonymizedSize = 512;
+    
     // if name contains checkChar, then name is anonymized via anonymize_name(), otherwise it is simply the unmodified name
-    char nameAnonymized[anonymizedSize]; 
+    char nameAnonymized[ANONYMIZED_SIZE];
     snprintf(nameAnonymized, PATH_BUFSIZE, "(anonym)");
 
     /* Query channel path and password of current server tab.
@@ -1101,7 +1102,7 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
     if (ts3Functions.getClientDisplayName(serverConnectionHandlerID, clientID, name, 512) == ERROR_ok) {
 
         // anonymyze if checkChar is recognized in name
-        anonymize_name(name, checkChar, "(anonym)", nameAnonymized, anonymizedSize);
+        anonymize_name(name, checkChar, "(anonym)", nameAnonymized, ANONYMIZED_SIZE);
 
         if (status == STATUS_TALKING) {
             printf("PLUGIN: --> %s is currently SENDING\n", name);
