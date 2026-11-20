@@ -29,7 +29,14 @@ unsigned int WritePrivateProfileStringAWrapper(
     const char* lpString,
     const char* lpFileName
 ) {
-    return WritePrivateProfileStringA(lpAppName, lpKeyName, lpString, lpFileName);
+    BOOL result = WritePrivateProfileStringA(lpAppName, lpKeyName, lpString, lpFileName);
+
+    if (!result) {
+        DWORD error = GetLastError();
+        printf("PLUGIN: ERROR (%lu) writing key [%s]%s=%s to config file %s\n", error, lpAppName, lpKeyName, lpString, lpFileName);
+        return 0; // Fehler
+    }
+    return 1; // Erfolg
 }
 
 #else

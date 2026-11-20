@@ -23,6 +23,7 @@
 
 #include "plugin.h"
 #include "ini_wrapper.h"
+#include "telegram.h"
 
 static struct TS3Functions ts3Functions;
 
@@ -94,6 +95,11 @@ static char configLhPrefixStop[PREFIX_LEN];
 static char configLogMqttMsg[LOG_LEN];
 
 static char configGeneralLanguage[LANG_LEN];
+
+static char configTelegramEnabled[COMMAND_BUFSIZE];
+static char configTelegramApiKey[COMMAND_BUFSIZE];
+static char configTelegramChatId[COMMAND_BUFSIZE];
+static char configTelegramTs3ServerName[CHANNELINFO_BUFSIZE];
 
 #ifdef _WIN32
 /* Helper function to convert wchar_T to Utf-8 encoded strings on Windows */
@@ -313,6 +319,114 @@ int ts3plugin_init()
         }
     }
 
+
+    //-------------------------------
+    sectionName = "TELEGRAM";
+
+    keyName = "ENABLED";
+    ReadIniValue(configIniFileName, sectionName, keyName, configTelegramEnabled, sizeof(configTelegramEnabled), FALSE);
+
+    // Adding missing key to older INI-files
+    if (strlen(configTelegramEnabled) == 0)
+    {
+        BOOL result = WriteIniValue(configIniFileName, sectionName, keyName, "0");
+        if (result == TRUE) {
+            snprintf(configTelegramEnabled, sizeof(configTelegramEnabled), "%s", "0");
+            printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramEnabled);
+
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramEnabled);
+            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+        }
+        else
+        {
+            printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=0\n", sectionName, keyName);
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=0 in %s", sectionName, keyName, configIniFileName);
+            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
+
+        }
+    }
+
+    //----
+    keyName = "API_KEY";
+    ReadIniValue(configIniFileName, sectionName, keyName, configTelegramApiKey, sizeof(configTelegramApiKey), TRUE);
+
+    // Adding missing key to older INI-files
+    if (strlen(configTelegramApiKey) == 0)
+    {
+        BOOL result = WriteIniValue(configIniFileName, sectionName, keyName, "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ");
+        if (result == TRUE) {
+            snprintf(configTelegramApiKey, sizeof(configTelegramApiKey), "%s", "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ");
+            printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramApiKey);
+
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramApiKey);
+            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+        }
+        else
+        {
+            printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=123456789:ABCdefGHIjklMNOpqrSTUvwxYZ\n", sectionName, keyName);
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=123456789:ABCdefGHIjklMNOpqrSTUvwxYZ in %s", sectionName, keyName, configIniFileName);
+            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
+
+        }
+    }
+
+    //----
+    keyName = "CHAT_ID";
+    ReadIniValue(configIniFileName, sectionName, keyName, configTelegramChatId, sizeof(configTelegramChatId), FALSE);
+
+    // Adding missing key to older INI-files
+    if (strlen(configTelegramChatId) == 0)
+    {
+        BOOL result = WriteIniValue(configIniFileName, sectionName, keyName, "987654321");
+        if (result == TRUE) {
+            snprintf(configTelegramChatId, sizeof(configTelegramChatId), "%s", "987654321");
+            printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramChatId);
+
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramChatId);
+            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+        }
+        else
+        {
+            printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=987654321\n", sectionName, keyName);
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=987654321 in %s", sectionName, keyName, configIniFileName);
+            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
+
+        }
+    }
+
+    //----
+    keyName = "TS3_SERVER_SHORT_NAME";
+    ReadIniValue(configIniFileName, sectionName, keyName, configTelegramTs3ServerName, sizeof(configTelegramTs3ServerName), FALSE);
+
+    // Adding missing key to older INI-files
+    if (strlen(configTelegramTs3ServerName) == 0)
+    {
+        BOOL result = WriteIniValue(configIniFileName, sectionName, keyName, "TS3-Server-Name");
+        if (result == TRUE) {
+            snprintf(configTelegramTs3ServerName, sizeof(configTelegramTs3ServerName), "%s", "TS3-Server-Name");
+            printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramTs3ServerName);
+
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramTs3ServerName);
+            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+        }
+        else
+        {
+            printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=TS3-Server-Name\n", sectionName, keyName);
+            char msg[TS3LOG_BUFSIZE];
+            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=TS3-Server-Name in %s", sectionName, keyName, configIniFileName);
+            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
+
+        }
+    }
+    //-------------------------------
+
     FlushIniFile();
     
     char msg0[TS3LOG_BUFSIZE];
@@ -342,6 +456,11 @@ int ts3plugin_init()
     snprintf(msg4, sizeof(msg4), "[INI-GENERAL] Language=%s", configGeneralLanguage);
     ts3Functions.logMessage(msg4, LogLevel_INFO, "Plugin lh2mqtt", 0);
 
+    char msg5[TS3LOG_BUFSIZE];
+    snprintf(msg5, sizeof(msg5), "[INI-TELEGRAM] Enabled=%s, ApiKey=***, ChatId=%s, TS3-Name=%s", configTelegramEnabled, configTelegramChatId, configTelegramTs3ServerName);
+    ts3Functions.logMessage(msg5, LogLevel_INFO, "Plugin lh2mqtt", 0);
+
+    telegram_init(configTelegramEnabled, configTelegramApiKey, configTelegramChatId, configTelegramTs3ServerName);
 
     return 0; /* 0 = success, 1 = failure, -2 = failure but client will not show a "failed to load" warning */
               /* -2 is a very special case and should only be used if a plugin displays a dialog (e.g. overlay) asking the user to disable
@@ -993,6 +1112,14 @@ void ts3plugin_onConnectStatusChangeEvent(uint64 serverConnectionHandlerID, int 
             ts3Functions.freeMemory(s);
         }
         ts3Functions.freeMemory(ids);
+
+        // Send connect using the fixed name from init
+        telegram_send_connect();
+    }
+    
+    // Client disconnected
+    else if (newStatus == STATUS_DISCONNECTED) {
+        telegram_send_disconnect();
     }
 }
 

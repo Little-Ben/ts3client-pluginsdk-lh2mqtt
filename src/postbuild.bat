@@ -52,7 +52,8 @@ REM ===========================================================================
 echo.
 echo Kopiere Icons
 if not exist %AppData%\TS3Client\plugins\lh2mqtt mkdir %AppData%\TS3Client\plugins\lh2mqtt
-copy icons\lh2mqtt\ %AppData%\TS3Client\plugins\lh2mqtt
+copy icons\lh2mqtt\*.png %AppData%\TS3Client\plugins\lh2mqtt\
+copy icons\lh2mqtt\*.crt %AppData%\TS3Client\plugins\lh2mqtt\
 
 echo.
 echo Bereite Installer vor
@@ -78,10 +79,14 @@ echo.
 echo Loesche vorhandenen TS3-Plugin Installer
 del /Q lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.ts3_plugin 2>nul
 
+REM echo.
+REM echo Erstelle TS3-Plugin Installer via PowerShell...
+REM powershell -Command "Compress-Archive -Path 'package.ini', 'plugins' -DestinationPath 'lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.zip' -Force"
+REM ren "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.zip" "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.ts3_plugin"
+
 echo.
-echo Erstelle TS3-Plugin Installer via PowerShell...
-powershell -Command "Compress-Archive -Path 'package.ini', 'plugins' -DestinationPath 'lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.zip' -Force"
-ren "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.zip" "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.ts3_plugin"
+echo Erstelle TS3-Plugin Installer via 7-Zip...
+"C:\Program Files\7-Zip\7z.exe" a -tzip "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.ts3_plugin" package.ini plugins
 
 REM --- Ueberpruefung ---
 echo.

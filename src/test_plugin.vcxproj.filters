@@ -26,6 +26,9 @@
     <ClCompile Include="plugin.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="telegram.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ini_structs.h">
@@ -59,6 +62,9 @@
       <Filter>Header Files\teamlog</Filter>
     </ClInclude>
     <ClInclude Include="..\include\plugin_definitions.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="telegram.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
