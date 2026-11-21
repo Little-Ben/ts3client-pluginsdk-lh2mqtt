@@ -52,12 +52,26 @@ static void* telegram_thread_proc(void* lpParam) {
         g_bot_token, g_chat_id, args->text);
 #endif
 
-    int result = system(cmd);
+    
     free(args);
 
 #if defined(_WIN32) || defined(_WIN64)
-    return (DWORD)result; 
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    ZeroMemory(&pi, sizeof(pi));
+
+    // CREATE_NO_WINDOW verhindert das Aufpoppen des CMD-Fensters
+    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, INFINITE); // Warten bis der Befehl fertig ist
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    return 0; 
+
 #else
+    int result = system(cmd);
     return (void*)(intptr_t)result;
 #endif
 

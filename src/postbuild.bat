@@ -87,7 +87,7 @@ REM ren "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.zip" "lh2mqtt_1_%API_VERSION%_%SU
 
 echo.
 echo Erstelle TS3-Plugin Installer via 7-Zip...
-"C:\Program Files\7-Zip\7z.exe" a -tzip "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.ts3_plugin" package.ini plugins
+"C:\Program Files\7-Zip\7z.exe" a -tzip "lh2mqtt_1_%API_VERSION%_%SUB_VERSION%.ts3_plugin" package.ini README.md plugins
 
 REM --- Ueberpruefung ---
 echo.
