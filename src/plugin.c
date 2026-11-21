@@ -872,8 +872,9 @@ void ts3plugin_infoData(uint64 serverConnectionHandlerID, uint64 id, enum Plugin
 
     anonymize_name(name, checkChar, "(anonym)", nameAnonymized, ANONYMIZED_SIZE);
 
-    *data = (char*)malloc(INFODATA_BUFSIZE * sizeof(char));                   /* Must be allocated in the plugin! */
-    snprintf(*data, INFODATA_BUFSIZE, "MQTT Name \"%s\"", nameAnonymized); /* bbCode is supported. HTML is not supported */
+    int sizeAnonBuf = ANONYMIZED_SIZE + 20;
+    *data = (char*)malloc(sizeAnonBuf * sizeof(char));                   /* Must be allocated in the plugin! */
+    snprintf(*data, sizeAnonBuf, "MQTT Name \"%s\"", nameAnonymized); /* bbCode is supported. HTML is not supported */
     ts3Functions.freeMemory(name);
 }
 

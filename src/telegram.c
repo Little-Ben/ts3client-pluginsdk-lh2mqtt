@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 // Operating system specific includes
 #if defined(_WIN32) || defined(_WIN64)
@@ -51,9 +52,15 @@ static void* telegram_thread_proc(void* lpParam) {
         g_bot_token, g_chat_id, args->text);
 #endif
 
-    system(cmd);
+    int result = system(cmd);
     free(args);
-    return 0;
+
+#if defined(_WIN32) || defined(_WIN64)
+    return (DWORD)result; 
+#else
+    return (void*)(intptr_t)result;
+#endif
+
 }
 
 void telegram_init(const char* enabled, const char* bot_token, const char* chat_id, const char* server_name) {

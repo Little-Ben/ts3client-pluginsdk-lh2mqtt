@@ -60,6 +60,7 @@ echo Bereite Installer vor
 if not exist %AppData%\TS3Client\plugins\installer mkdir %AppData%\TS3Client\plugins\installer
 if not exist %AppData%\TS3Client\plugins\installer\plugins mkdir %AppData%\TS3Client\plugins\installer\plugins
 if not exist %AppData%\TS3Client\plugins\installer\plugins\lh2mqtt mkdir %AppData%\TS3Client\plugins\installer\plugins\lh2mqtt
+copy "..\README.md" "%AppData%\TS3Client\plugins\installer"
 copy icons\lh2mqtt\*.png %AppData%\TS3Client\plugins\installer\plugins\lh2mqtt
 copy icons\lh2mqtt\*.crt %AppData%\TS3Client\plugins\installer\plugins\lh2mqtt
 

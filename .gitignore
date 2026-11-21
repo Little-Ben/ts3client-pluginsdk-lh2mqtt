@@ -409,6 +409,7 @@ FodyWeavers.xsd
 
 # Eigene Dateien ignorieren
 *.zip
+*.tar.gz
 *.ini
 *.ts3_plugin
 diff.txt

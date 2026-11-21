@@ -13,6 +13,10 @@
 #define PREFIX_LEN 64
 #define LOG_LEN 8
 #define LANG_LEN 8
+#define BOOL_LEN 2
+#define API_KEY_LEN 128
+#define CHAT_ID_LEN 16
+#define SHORT_NAME_LEN 256
 
 #ifndef BOOL
     typedef int BOOL;
@@ -52,10 +56,18 @@ typedef struct {
 } GENERAL_SECTION;
 
 typedef struct {
+    char ENABLED[BOOL_LEN];
+    char API_KEY[API_KEY_LEN];
+    char CHAT_ID[CHAT_ID_LEN];
+    char TS3_SERVER_SHORT_NAME[SHORT_NAME_LEN];
+} TELEGRAM;
+
+typedef struct {
     MQTT_SECTION mqtt;
     CHANNELTAB_SECTION channelTab;
     LOGGING_SECTION logging;
     GENERAL_SECTION general;
+    TELEGRAM telegram;
     BOOL needWritingIni;
 } LH2MQTT_INI;
 

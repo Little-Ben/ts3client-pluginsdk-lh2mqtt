@@ -1,3 +1,4 @@
+//123456789:ABCdefGHIjklMNOpqrSTUvwxYZ
 #include "ini_wrapper.h"
 
 #ifdef _WIN32
@@ -75,6 +76,11 @@ static int ini_wrapper_handler(void* user, const char* section, const char* name
         if (strcmp(name, "LOG_MQTT_MSG") == 0) strncpy(cfg->logging.LOG_MQTT_MSG, value, sizeof(cfg->logging.LOG_MQTT_MSG));
     } else if (strcmp(section, "GENERAL") == 0) {
         if (strcmp(name, "LANGUAGE") == 0) strncpy(cfg->general.LANGUAGE, value, sizeof(cfg->general.LANGUAGE));
+    } else if (strcmp(section, "TELEGRAM") == 0) {
+        if (strcmp(name, "ENABLED") == 0) strncpy(cfg->telegram.ENABLED, value, sizeof(cfg->telegram.ENABLED));
+        else if (strcmp(name, "API_KEY") == 0) strncpy(cfg->telegram.API_KEY, value, sizeof(cfg->telegram.API_KEY));
+        else if (strcmp(name, "CHAT_ID") == 0) strncpy(cfg->telegram.CHAT_ID, value, sizeof(cfg->telegram.CHAT_ID));
+        else if (strcmp(name, "TS3_SERVER_SHORT_NAME") == 0) strncpy(cfg->telegram.TS3_SERVER_SHORT_NAME, value, sizeof(cfg->telegram.TS3_SERVER_SHORT_NAME));
     }
 
     // Null-terminieren
@@ -101,14 +107,34 @@ static int ini_wrapper_handler(void* user, const char* section, const char* name
 
     cfg->general.LANGUAGE[sizeof(cfg->general.LANGUAGE)-1] = '\0';
 
+    cfg->telegram.ENABLED[sizeof(cfg->telegram.ENABLED)-1] = '\0';
+    cfg->telegram.API_KEY[sizeof(cfg->telegram.API_KEY)-1] = '\0';
+    cfg->telegram.CHAT_ID[sizeof(cfg->telegram.CHAT_ID)-1] = '\0';
+    cfg->telegram.TS3_SERVER_SHORT_NAME[sizeof(cfg->telegram.TS3_SERVER_SHORT_NAME)-1] = '\0';
+
     return 1;
 }
-
+/*
 void ReadCompleteIniFile(const char configIniFileName[512]) {
     printf("PLUGIN::INI_WRAPPER: ReadCompleteIniFile\n");
     strncpy(currentIniFile, configIniFileName, sizeof(currentIniFile));
     currentIniFile[sizeof(currentIniFile)-1] = '\0';
     memset(&iniData, 0, sizeof(iniData));
+    ini_parse(currentIniFile, ini_wrapper_handler, &iniData);
+}
+*/
+void ReadCompleteIniFile(const char configIniFileName[512]) {
+    printf("PLUGIN::INI_WRAPPER: ReadCompleteIniFile\n");
+    strncpy(currentIniFile, configIniFileName, sizeof(currentIniFile));
+    currentIniFile[sizeof(currentIniFile)-1] = '\0';
+    
+    // 1. Erst alles auf 0 setzen, damit keine Datenmüll-Pointer existieren
+    memset(&iniData, 0, sizeof(iniData));
+    
+    // 2. Standard-Werte für Telegram setzen (falls Sektion in INI fehlt)
+    strcpy(iniData.telegram.ENABLED, "0");
+    
+    // 3. Dann erst parsen
     ini_parse(currentIniFile, ini_wrapper_handler, &iniData);
 }
 
@@ -157,6 +183,12 @@ unsigned int GetPrivateProfileStringAWrapper(
     } else if (strcmp(lpAppName, "GENERAL") == 0) {
         if (strcmp(lpKeyName, "LANGUAGE") == 0) strncpy(lpReturnedString, cfg->general.LANGUAGE, nSize);
         else strncpy(lpReturnedString, lpDefault, nSize);
+    } else if (strcmp(lpAppName, "TELEGRAM") == 0) {
+        if (strcmp(lpKeyName, "ENABLED") == 0) strncpy(lpReturnedString, cfg->telegram.ENABLED, nSize);
+        else if (strcmp(lpKeyName, "API_KEY") == 0) strncpy(lpReturnedString, cfg->telegram.API_KEY, nSize);
+        else if (strcmp(lpKeyName, "CHAT_ID") == 0) strncpy(lpReturnedString, cfg->telegram.CHAT_ID, nSize);
+        else if (strcmp(lpKeyName, "TS3_SERVER_SHORT_NAME") == 0) strncpy(lpReturnedString, cfg->telegram.TS3_SERVER_SHORT_NAME, nSize);
+        else strncpy(lpReturnedString, lpDefault, nSize);
     } else {
         strncpy(lpReturnedString, lpDefault, nSize);
     }
@@ -203,6 +235,12 @@ unsigned int WritePrivateProfileStringAWrapper(
     } else if (strcmp(lpAppName, "GENERAL") == 0) {
         if (strcmp(lpKeyName, "LANGUAGE") == 0) strncpy(cfg->general.LANGUAGE, lpString, sizeof(cfg->general.LANGUAGE));
         else return 0;
+    } else if (strcmp(lpAppName, "TELEGRAM") == 0) {
+        if (strcmp(lpKeyName, "ENABLED") == 0) strncpy(cfg->telegram.ENABLED, lpString, sizeof(cfg->telegram.ENABLED));
+        else if (strcmp(lpKeyName, "API_KEY") == 0) strncpy(cfg->telegram.API_KEY, lpString, sizeof(cfg->telegram.API_KEY));
+        else if (strcmp(lpKeyName, "CHAT_ID") == 0) strncpy(cfg->telegram.CHAT_ID, lpString, sizeof(cfg->telegram.CHAT_ID));
+        else if (strcmp(lpKeyName, "TS3_SERVER_SHORT_NAME") == 0) strncpy(cfg->telegram.TS3_SERVER_SHORT_NAME, lpString, sizeof(cfg->telegram.TS3_SERVER_SHORT_NAME));
+        else return 0;
     } else {
         return 0;
     }
@@ -230,6 +268,11 @@ unsigned int WritePrivateProfileStringAWrapper(
     cfg->logging.LOG_MQTT_MSG[sizeof(cfg->logging.LOG_MQTT_MSG)-1] = '\0';
 
     cfg->general.LANGUAGE[sizeof(cfg->general.LANGUAGE)-1] = '\0';
+
+    cfg->telegram.ENABLED[sizeof(cfg->telegram.ENABLED)-1] = '\0';
+    cfg->telegram.API_KEY[sizeof(cfg->telegram.API_KEY)-1] = '\0';
+    cfg->telegram.CHAT_ID[sizeof(cfg->telegram.CHAT_ID)-1] = '\0';
+    cfg->telegram.TS3_SERVER_SHORT_NAME[sizeof(cfg->telegram.TS3_SERVER_SHORT_NAME)-1] = '\0';
 
     cfg->needWritingIni=TRUE;
 
@@ -342,6 +385,14 @@ void WriteCompleteIniFile(const LH2MQTT_INI* cfg)
     // --------- GENERAL Section ----------
     fprintf(f, "[GENERAL]\n");
     WriteIniValueHelper(f, "LANGUAGE", cfg->general.LANGUAGE);
+    fprintf(f, "\n");
+
+    // --------- TELEGRAM Section ----------
+    fprintf(f, "[TELEGRAM]\n");
+    WriteIniValueHelper(f, "ENABLED", cfg->telegram.ENABLED);
+    WriteIniValueHelper(f, "API_KEY", cfg->telegram.API_KEY);
+    WriteIniValueHelper(f, "CHAT_ID", cfg->telegram.CHAT_ID);
+    WriteIniValueHelper(f, "TS3_SERVER_SHORT_NAME", cfg->telegram.TS3_SERVER_SHORT_NAME);
     fprintf(f, "\n");
 
     fclose(f);
