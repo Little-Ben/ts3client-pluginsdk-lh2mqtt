@@ -101,6 +101,9 @@ static char configTelegramApiKey[COMMAND_BUFSIZE];
 static char configTelegramChatId[COMMAND_BUFSIZE];
 static char configTelegramTs3ServerName[CHANNELINFO_BUFSIZE];
 
+// buffers last status of server connectin
+static int lastStatus = STATUS_DISCONNECTED;
+
 #ifdef _WIN32
 /* Helper function to convert wchar_T to Utf-8 encoded strings on Windows */
 static int wcharToUtf8(const wchar_t* str, char** result)
@@ -1116,12 +1119,21 @@ void ts3plugin_onConnectStatusChangeEvent(uint64 serverConnectionHandlerID, int 
 
         // Send connect using the fixed name from init
         telegram_send_connect();
+
+        // Update the cached status only when a real connection is established
+        lastStatus = newStatus;
     }
-    
-    // Client disconnected
-    else if (newStatus == STATUS_DISCONNECTED) {
+
+    // Client disconnected (Only send if the previous state wasn't already disconnected)
+    else if (newStatus == STATUS_DISCONNECTED && lastStatus != STATUS_DISCONNECTED) {
         telegram_send_disconnect();
+
+        // Update the cached status only when a real disconnect happens
+        lastStatus = newStatus;
     }
+
+    // Explicitly ignore intermediate states (like STATUS_CONNECTING).
+    // This prevents notification loops during automatic reconnect attempts.
 }
 
 void ts3plugin_onNewChannelEvent(uint64 serverConnectionHandlerID, uint64 channelID, uint64 channelParentID) {}
