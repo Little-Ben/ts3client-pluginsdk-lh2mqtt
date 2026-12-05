@@ -53,7 +53,7 @@ static int LocalTimeSafe(const time_t* t, struct tm* out) {
 
 // SUB_VERSION is the third part of plugin's version string (to be increased with each official release)
 // used in project's postbuild event and in ts3plugin_version()
-#define SUB_VERSION 3
+#define SUB_VERSION 4
 
 #define ANONYMIZED_SIZE 512
 #define PATH_BUFSIZE 512

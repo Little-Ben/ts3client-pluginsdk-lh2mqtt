@@ -413,3 +413,5 @@ FodyWeavers.xsd
 *.ini
 *.ts3_plugin
 diff.txt
+log.txt
+/archive/

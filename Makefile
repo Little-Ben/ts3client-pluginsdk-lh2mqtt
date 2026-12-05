@@ -41,17 +41,17 @@ install: lh2mqtt
 
 clean:
 	rm -f *.o lh2mqtt.so
-	
-tarball:
+
+tarball: lh2mqtt
 	@echo "Erstelle Tarball..."
 	@mkdir -p dist/lh2mqtt-plugin/lh2mqtt
-	
+
 	cp lh2mqtt.so dist/lh2mqtt-plugin/
 	cp src/icons/lh2mqtt/*.png dist/lh2mqtt-plugin/lh2mqtt/
 	cp src/icons/lh2mqtt/*.crt dist/lh2mqtt-plugin/lh2mqtt/
 	cp README.md dist/lh2mqtt-plugin/
-	
+
 	tar -czvf $(TARBALL) -C dist lh2mqtt-plugin
-	
+
 	@rm -rf dist
 	@echo "Tarball $(TARBALL) erfolgreich erstellt."
