@@ -62,6 +62,12 @@ You can find the source code and latest releases for this plugin here:
 
 https://github.com/Little-Ben/ts3client-pluginsdk-lh2mqtt
 
+### Topic Placeholders (`{server}`, `{channel}`, `{tab}`)
+If you need dynamic topic placeholders (e.g. for multiple TS3 tabs or Home Assistant), check out the fork by `black-velve-panther`:  
+https://github.com/black-velve-panther/ts3client-pluginsdk-lh2mqtt
+
+*Note: This fork is maintained independently and is not part of this repository.*
+
 ## No Warranties in any way!
 Please use this repository at your own risk and without any warranty.<br/>
 Code is "as is" - if you have any trouble or ideas, feel free to fork and do your thing ;-)
