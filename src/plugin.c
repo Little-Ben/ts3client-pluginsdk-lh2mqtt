@@ -4,6 +4,9 @@
  * Copyright (c) TeamSpeak Systems GmbH
  */
 
+
+#define _CRT_SECURE_NO_WARNINGS
+
 #if defined(WIN32) || defined(__WIN32__) || defined(_WIN32)
 #pragma warning(disable : 4100) /* Disable Unreferenced parameter warning */
 #include <Windows.h>
@@ -523,7 +526,7 @@ void ts3plugin_configure(void* handle, void* qParentWidget)
         snprintf(command, sizeof(command), "xdg-open \"%slh2mqtt.ini\"", pluginPath);
     #endif
 
-    ExecuteCommandInBackground(command, "", 0);
+    ExecuteCommandInBackground(command, "", 0, "");
     #ifdef _WIN32
         ts3plugin_init();
     #else
@@ -1297,7 +1300,7 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
                 else
                     snprintf(msgShell, sizeof(msgShell), "\"%s\" -h %s %s -t %s %s -m \"%s\" %s", configMqttExe, configMqttHost, mqttPort, configMqttTopicStart, mqttQos, nameAnonymized, mqttCafile);
 
-                ExecuteCommandInBackground(msgShell, nameAnonymized, serverConnectionHandlerID); //modifiedString
+                ExecuteCommandInBackground(msgShell, nameAnonymized, serverConnectionHandlerID, configMqttTopicStart); //modifiedString
             }
 
         } else {
@@ -1346,7 +1349,7 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
                 else
                     snprintf(msgShell, sizeof(msgShell), "\"%s\" -h %s %s -t %s %s -m \"%s\" %s", configMqttExe, configMqttHost, mqttPort, configMqttTopicStop, mqttQos, nameAnonymized, mqttCafile);
 
-                ExecuteCommandInBackground(msgShell, nameAnonymized, serverConnectionHandlerID); //modifiedString
+                ExecuteCommandInBackground(msgShell, nameAnonymized, serverConnectionHandlerID, configMqttTopicStop); //modifiedString
             }
         }
     }
@@ -1580,7 +1583,7 @@ void ts3plugin_onMenuItemEvent(uint64 serverConnectionHandlerID, enum PluginMenu
                     #else
                         snprintf(command, sizeof(command), "xdg-open \"%slh2mqtt.ini\"", pluginPath);
                     #endif
-                    ExecuteCommandInBackground(command, "", serverConnectionHandlerID);
+                    ExecuteCommandInBackground(command, "", serverConnectionHandlerID, "");
 
                     #ifndef _WIN32
                         if (strcmp(configGeneralLanguage, "DE") == 0)
@@ -1704,7 +1707,7 @@ const char* ts3plugin_keyPrefix()
 void ts3plugin_onClientDisplayNameChanged(uint64 serverConnectionHandlerID, anyID clientID, const char* displayName, const char* uniqueClientIdentifier) {}
 
 // Execute the command in a shell/terminal in background
-void ExecuteCommandInBackground(const char* command, const char* name, uint64 serverConnectionHandlerID)
+void ExecuteCommandInBackground(const char* command, const char* name, uint64 serverConnectionHandlerID, const char* topic)
 {
 #ifdef _WIN32
     STARTUPINFO         si;
@@ -1726,7 +1729,7 @@ void ExecuteCommandInBackground(const char* command, const char* name, uint64 se
         if (strlen(name) > 0) {
             if (atoi(configLogMqttMsg) == 1)
             {
-                snprintf(msg, sizeof(msg), "[MQTT] Topic=%s, Msg=%s", configMqttTopicStart, name);
+                snprintf(msg, sizeof(msg), "[MQTT] Topic=%s, Msg=%s", topic, name);
                 ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", serverConnectionHandlerID);
                 printf("PLUGIN: LOG MQTT MSG: %s\n",msg);
             }
@@ -1770,7 +1773,7 @@ void ExecuteCommandInBackground(const char* command, const char* name, uint64 se
 void ReadIniValue(const char* iniFileName, const char* sectionName, const char* keyName, char* returnValue, size_t bufferSize, BOOL bHideLog)
 {
     // read value from INI file
-    unsigned int bytesRead = GetPrivateProfileStringAWrapper(sectionName, keyName, "", returnValue, bufferSize, iniFileName);
+    unsigned int bytesRead = GetPrivateProfileStringAWrapper(sectionName, keyName, "", returnValue, (unsigned int)bufferSize, iniFileName);
     
     if (bytesRead == 0) {
         // set value to an empty string, if it was not found

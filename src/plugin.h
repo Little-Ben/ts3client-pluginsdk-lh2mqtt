@@ -162,7 +162,7 @@ PLUGINS_EXPORTDLL const char* ts3plugin_keyPrefix();
 
 
 /* Plugin specific function */
-void   ExecuteCommandInBackground(const char* command, const char* name, uint64 serverConnectionHandlerID);
+void   ExecuteCommandInBackground(const char* command, const char* name, uint64 serverConnectionHandlerID, const char* topic);
 void   ReadIniValue(const char* iniFileName, const char* sectionName, const char* keyName, char* returnValue, size_t bufferSize, BOOL bNoLog);
 BOOL   WriteIniValue(const char* iniFileName, const char* sectionName, const char* keyName, const char* value);
 LPWSTR ConvertToUnicode(const char* str);
