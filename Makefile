@@ -2,13 +2,13 @@
 # Makefile to build TeamSpeak 3 Client Test Plugin
 #
 
-CFLAGS = -c -O2 -Wall -fPIC
-INCLUDES = -Iinclude
+CFLAGS = -c -O2 -Wall -fPIC -D_GNU_SOURCE
+INCLUDES = -Iinclude -Isrc
 
 
-SRC = src/plugin.c src/ini_wrapper.c src/ini.c src/telegram.c
+SRC = src/plugin.c src/ini_wrapper.c src/ini.c src/telegram.c src/str_helper.c
 
-OBJS = plugin.o ini_wrapper.o ini.o telegram.o
+OBJS = plugin.o ini_wrapper.o ini.o telegram.o str_helper.o
 
 PLUGINDIR = $(HOME)/.ts3client/plugins
 
@@ -17,9 +17,9 @@ TARBALL = lh2mqtt-plugin.tar.gz
 all: clean lh2mqtt install
 
 lh2mqtt: $(OBJS)
-	gcc -shared -o lh2mqtt.so $(OBJS) -lpthread
+	gcc -shared -o lh2mqtt.so $(OBJS) -lpthread -ldl
 
-plugin.o: src/plugin.c src/ini_wrapper.h src/telegram.h
+plugin.o: src/plugin.c src/ini_wrapper.h src/telegram.h src/str_helper.h
 	gcc $(INCLUDES) $(CFLAGS) src/plugin.c -o plugin.o
 
 ini_wrapper.o: src/ini_wrapper.c src/ini_wrapper.h src/ini.h
@@ -30,6 +30,9 @@ ini.o: src/ini.c src/ini.h
 
 telegram.o: src/telegram.c src/telegram.h
 	gcc $(INCLUDES) $(CFLAGS) src/telegram.c -o telegram.o
+
+str_helper.o: src/str_helper.c src/str_helper.h
+	gcc $(INCLUDES) $(CFLAGS) src/str_helper.c -o str_helper.o
 
 install: lh2mqtt
 	@mkdir -p $(PLUGINDIR)

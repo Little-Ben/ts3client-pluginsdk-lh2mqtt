@@ -27,22 +27,16 @@
 #include "plugin.h"
 #include "ini_wrapper.h"
 #include "telegram.h"
+#include "str_helper.h"
 
 static struct TS3Functions ts3Functions;
-
-static int LocalTimeSafe(const time_t* t, struct tm* out) {
-#ifdef _WIN32
-    return localtime_s(out, t);
-#else
-    return localtime_r(t, out) == NULL ? 1 : 0;
-#endif
-}
 
 #ifdef _WIN32
 #define _strcpy(dest, destSize, src) strcpy_s(dest, destSize, src)
 #define _snprintf(dest, size, fmt, ...) sprintf_s(dest, size, fmt, __VA_ARGS__)
 #else
 #include <stdio.h>
+#include <dlfcn.h>
 #define _strcpy(dest, destSize, src) snprintf(dest, destSize, "%s", src)
 #define _snprintf(dest, size, fmt, ...) snprintf(dest, size, fmt, ##__VA_ARGS__)
 #endif
@@ -121,6 +115,128 @@ static int wcharToUtf8(const wchar_t* str, char** result)
 }
 #endif
 
+static int LocalTimeSafe(const time_t* t, struct tm* out) {
+#ifdef _WIN32
+    return localtime_s(out, t);
+#else
+    return localtime_r(t, out) == NULL ? 1 : 0;
+#endif
+}
+
+static bool BuildMqttPublishCommand(char* buf, size_t bufSize, const char* topic, const char* payload)
+{
+    if (buf == NULL || bufSize == 0 || topic == NULL || payload == NULL) {
+        return false;
+    }
+
+    char* safeTopic = str_sanitize_mqtt(topic, MQTT_MODE_TOPIC);
+    char* safePayload = str_sanitize_mqtt(payload, MQTT_MODE_PAYLOAD_UTF8);
+    if (safeTopic == NULL || safePayload == NULL) {
+        free(safeTopic);
+        free(safePayload);
+        return false;
+    }
+
+    StrBuf sb;
+    strbuf_init(&sb, buf, bufSize);
+
+    strbuf_appendf(&sb, "\"%s\" -h \"%s\"", configMqttExe, configMqttHost);
+
+    if (configMqttPort[0] != '\0') {
+        strbuf_appendf(&sb, " -p %s", configMqttPort);
+    }
+
+    if (configMqttUser[0] != '\0') {
+        strbuf_appendf(&sb, " -u \"%s\" -P \"%s\"", configMqttUser, configMqttPassword);
+    }
+
+    strbuf_appendf(&sb, " -t \"%s\"", safeTopic);
+
+    if (configMqttQos[0] != '\0') {
+        strbuf_appendf(&sb, " -q %s", configMqttQos);
+    }
+
+    strbuf_appendf(&sb, " -m \"%s\"", safePayload);
+
+    if (configMqttCafile[0] != '\0') {
+        strbuf_appendf(&sb, " --cafile \"%s\"", configMqttCafile);
+    }
+
+    free(safeTopic);
+    free(safePayload);
+
+    return !sb.truncated;
+}
+
+static bool FormatDisplayName(const char* rawName, char* outBuf, size_t outSize)
+{
+    if (outBuf == NULL || outSize == 0) {
+        return false;
+    }
+
+    outBuf[0] = '\0';
+
+    if (rawName == NULL) {
+        return false;
+    }
+
+    const char* anonText = (strcmp(configGeneralLanguage, "DE") == 0)
+        ? "(anonym)"
+        : "(anonymous)";
+
+    char anonymized[ANONYMIZED_SIZE];
+    str_anonymize_ends_with(rawName, '*', anonText, anonymized, sizeof(anonymized));
+
+    char* sanitized = str_sanitize_mqtt(anonymized, MQTT_MODE_PAYLOAD_UTF8);
+    if (sanitized == NULL) {
+        return false;
+    }
+
+    StrBuf sb;
+    strbuf_init(&sb, outBuf, outSize);
+    strbuf_append(&sb, sanitized);
+    free(sanitized);
+
+    return !sb.truncated;
+}
+
+static void LogFormatted(const char* callerFunc,
+    const char* tag,
+    enum LogLevel level,
+    uint64 handlerID,
+    const char* fmt, ...)
+{
+    char msg[TS3LOG_BUFSIZE];
+    StrBuf sb;
+    strbuf_init(&sb, msg, sizeof(msg));
+
+    va_list args;
+    va_start(args, fmt);
+    strbuf_appendvf(&sb, fmt, args);
+    va_end(args);
+
+    if (sb.truncated) {
+        printf("PLUGIN: WARNING: %s [%s]: log truncated to %zu bytes\n",
+            callerFunc ? callerFunc : "unknown",
+            tag ? tag : "log",
+            sizeof(msg));
+    }
+
+    ts3Functions.logMessage(msg, level, "Plugin lh2mqtt", handlerID);
+}
+
+#define LOG_INFO_TAG(tag, fmt, ...) \
+    LogFormatted(__func__, (tag), LogLevel_INFO, 0, (fmt), ##__VA_ARGS__)
+
+#define LOG_ERROR_TAG(tag, fmt, ...) \
+    LogFormatted(__func__, (tag), LogLevel_ERROR, 0, (fmt), ##__VA_ARGS__)
+
+#define LOG_INFO_HANDLER(handlerID, tag, fmt, ...) \
+    LogFormatted(__func__, (tag), LogLevel_INFO, (handlerID), (fmt), ##__VA_ARGS__)
+
+#define LOG_ERROR_HANDLER(handlerID, tag, fmt, ...) \
+    LogFormatted(__func__, (tag), LogLevel_ERROR, (handlerID), (fmt), ##__VA_ARGS__)
+
 /*********************************** Required functions ************************************/
 /*
  * If any of these required functions is not implemented, TS3 will refuse to load the plugin
@@ -166,7 +282,54 @@ const char* ts3plugin_author()
 /* Plugin description */
 const char* ts3plugin_description()
 {
-    /* If you want to use wchar_t, see ts3plugin_name() on how to use */
+#ifdef _WIN32
+    if (configGeneralLanguage[0] == '\0') {
+        HMODULE hMod = NULL;
+        if (GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (LPCSTR)&ts3plugin_description,
+            &hMod)) {
+            char dllPath[PATH_BUFSIZE];
+            DWORD len = GetModuleFileNameA(hMod, dllPath, sizeof(dllPath));
+            if (len > 0 && len < sizeof(dllPath)) {
+                char* lastSlash = strrchr(dllPath, '\\');
+                if (lastSlash != NULL) {
+                    *(lastSlash + 1) = '\0';
+                    char iniPath[BIG_BUFSIZE];
+                    snprintf(iniPath, sizeof(iniPath), "%slh2mqtt.ini", dllPath);
+
+                    FILE* f = fopen(iniPath, "r");
+                    if (f != NULL) {
+                        fclose(f);
+                        ReadIniValue(iniPath, "GENERAL", "LANGUAGE", configGeneralLanguage, sizeof(configGeneralLanguage), TRUE);
+                    }
+                }
+            }
+        }
+    }
+#else
+    if (configGeneralLanguage[0] == '\0') {
+        Dl_info info;
+        if (dladdr((const void*)&ts3plugin_description, &info) != 0 && info.dli_fname != NULL) {
+            char soPath[BIG_BUFSIZE];
+            snprintf(soPath, sizeof(soPath), "%s", info.dli_fname);
+            char* lastSlash = strrchr(soPath, '/');
+            if (lastSlash != NULL) {
+                *(lastSlash + 1) = '\0';
+                char iniPath[BIG_BUFSIZE+32];
+                snprintf(iniPath, sizeof(iniPath), "%slh2mqtt.ini", soPath);
+
+                FILE* f = fopen(iniPath, "r");
+                if (f != NULL) {
+                    fclose(f);
+                    ReadCompleteIniFile(iniPath);
+                    ReadIniValue(iniPath, "GENERAL", "LANGUAGE", configGeneralLanguage, sizeof(configGeneralLanguage), TRUE);
+                }
+            }
+        }
+    }
+#endif
+
     if (strcmp(configGeneralLanguage, "DE") == 0)
         return "Dieses Plugin sendet den aktuell sprechenden User (LastHeard) an einen MQTT-Broker und/oder an den Channel-Tab.";
 
@@ -190,6 +353,10 @@ int ts3plugin_init()
     char configPath[PATH_BUFSIZE];
     char pluginPath[PATH_BUFSIZE];
 
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+
     /* Your plugin init code here */
     printf("PLUGIN: init\n");
 
@@ -206,12 +373,21 @@ int ts3plugin_init()
     char* keyName     = NULL;
 
     snprintf(configIniFileName, sizeof(configIniFileName), "%slh2mqtt.ini", pluginPath);
- 
+    
+    srand((unsigned int)time(NULL));
     CreateDefaultIniFile(configIniFileName);
 
 #ifndef _WIN32
     ReadCompleteIniFile(configIniFileName);
 #endif
+
+    const char* logTextMissingKey = "Added missing key to configuration file";
+    const char* logTextMissingKeyErr = "Could not add missing key to configuration file - expected";
+    if (strcmp(configGeneralLanguage, "DE") == 0)
+    {
+        logTextMissingKey = "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt";
+        logTextMissingKeyErr = "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll";
+    }
 
      //-------------------------------
     sectionName = "MQTT";
@@ -283,18 +459,12 @@ int ts3plugin_init()
         if (result == TRUE) {
             snprintf(configLogMqttMsg, sizeof(configLogMqttMsg), "%s", "1");
             printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configLogMqttMsg);
-
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configLogMqttMsg);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+            LOG_INFO_TAG("INI-KEY-ADDED", "%s: [%s]%s=%s", logTextMissingKey, sectionName, keyName, configLogMqttMsg);
         }
         else
         {
             printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=1\n", sectionName, keyName);
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=1 in %s", sectionName, keyName, configIniFileName);
-            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
-
+            LOG_ERROR_TAG("INI-KEY-ERROR", "%s: [%s]%s=1 in %s", logTextMissingKeyErr, sectionName, keyName, configIniFileName);
         }
     }
 
@@ -311,17 +481,12 @@ int ts3plugin_init()
         if (result == TRUE) {
             snprintf(configGeneralLanguage, sizeof(configGeneralLanguage), "%s", "DE");
             printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configGeneralLanguage);
-
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configGeneralLanguage);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+            LOG_INFO_TAG("INI-KEY-ADDED", "%s: [%s]%s=%s", logTextMissingKey, sectionName, keyName, configGeneralLanguage);
         }
         else
         {
             printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=DE oder EN\n", sectionName, keyName);
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=DE oder EN in %s", sectionName, keyName, configIniFileName);
-            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
+            LOG_ERROR_TAG("INI-KEY-ERROR", "%s: [%s]%s=DE in %s", logTextMissingKeyErr, sectionName, keyName, configIniFileName);
         }
     }
 
@@ -339,18 +504,12 @@ int ts3plugin_init()
         if (result == TRUE) {
             snprintf(configTelegramEnabled, sizeof(configTelegramEnabled), "%s", "0");
             printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramEnabled);
-
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramEnabled);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+            LOG_INFO_TAG("INI-KEY-ADDED", "%s: [%s]%s=%s", logTextMissingKey, sectionName, keyName, configTelegramEnabled);
         }
         else
         {
             printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=0\n", sectionName, keyName);
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=0 in %s", sectionName, keyName, configIniFileName);
-            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
-
+            LOG_ERROR_TAG("INI-KEY-ERROR", "%s: [%s]%s=0 in %s", logTextMissingKeyErr, sectionName, keyName, configIniFileName);
         }
     }
 
@@ -365,18 +524,12 @@ int ts3plugin_init()
         if (result == TRUE) {
             snprintf(configTelegramApiKey, sizeof(configTelegramApiKey), "%s", "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ");
             printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramApiKey);
-
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramApiKey);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+            LOG_INFO_TAG("INI-KEY-ADDED", "%s: [%s]%s=%s", logTextMissingKey, sectionName, keyName, configTelegramApiKey);
         }
         else
         {
             printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=123456789:ABCdefGHIjklMNOpqrSTUvwxYZ\n", sectionName, keyName);
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=123456789:ABCdefGHIjklMNOpqrSTUvwxYZ in %s", sectionName, keyName, configIniFileName);
-            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
-
+            LOG_ERROR_TAG("INI-KEY-ERROR", "%s: [%s]%s=123456789:ABCdefGHIjklMNOpqrSTUvwxYZ in %s", logTextMissingKeyErr, sectionName, keyName, configIniFileName);
         }
     }
 
@@ -391,18 +544,12 @@ int ts3plugin_init()
         if (result == TRUE) {
             snprintf(configTelegramChatId, sizeof(configTelegramChatId), "%s", "987654321");
             printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramChatId);
-
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramChatId);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+            LOG_INFO_TAG("INI-KEY-ADDED", "%s: [%s]%s=%s", logTextMissingKey, sectionName, keyName, configTelegramChatId);
         }
         else
         {
             printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=987654321\n", sectionName, keyName);
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=987654321 in %s", sectionName, keyName, configIniFileName);
-            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
-
+            LOG_ERROR_TAG("INI-KEY-ERROR", "%s: [%s]%s=987654321 in %s", logTextMissingKeyErr, sectionName, keyName, configIniFileName);
         }
     }
 
@@ -417,54 +564,42 @@ int ts3plugin_init()
         if (result == TRUE) {
             snprintf(configTelegramTs3ServerName, sizeof(configTelegramTs3ServerName), "%s", "TS3-Server-Name");
             printf("PLUGIN: missing key added to config file: [%s]%s=%s\n", sectionName, keyName, configTelegramTs3ServerName);
-
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei wurde um fehlenden Schluessel ergaenzt: [%s]%s=%s", sectionName, keyName, configTelegramTs3ServerName);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", 0);
+            LOG_INFO_TAG("INI-KEY-ADDED", "%s: [%s]%s=%s", logTextMissingKey, sectionName, keyName, configTelegramTs3ServerName);
         }
         else
         {
             printf("PLUGIN: ERROR: missing key was NOT added to config file, key should be: [%s]%s=TS3-Server-Name\n", sectionName, keyName);
-            char msg[TS3LOG_BUFSIZE];
-            snprintf(msg, sizeof(msg), "Konfigurationsdatei konnte NICHT um fehlenden Schluessel ergaenzt werden - soll: [%s]%s=TS3-Server-Name in %s", sectionName, keyName, configIniFileName);
-            ts3Functions.logMessage(msg, LogLevel_ERROR, "Plugin lh2mqtt", 0);
-
+            LOG_ERROR_TAG("INI-KEY-ERROR", "%s: [%s]%s=TS3-Server-Name in %s", logTextMissingKeyErr, sectionName, keyName, configIniFileName);
         }
     }
     //-------------------------------
 
     FlushIniFile();
     
-    char msg0[TS3LOG_BUFSIZE];
-    snprintf(msg0, sizeof(msg0), "Konfigurationsdatei neu einlesen: %s", configIniFileName);
-    ts3Functions.logMessage(msg0, LogLevel_INFO, "Plugin lh2mqtt", 0);
+    const char* msgIniReload = "Reloading configuration file: %s";
 
-    char msg1a[TS3LOG_BUFSIZE];
-    snprintf(msg1a, sizeof(msg1a), "[INI-MQTT|1] Path=%s, Host=%s, Port=%s, User=%s, Password=***, Qos=%s, Cafile=%s", 
+    if (strcmp(configGeneralLanguage, "DE") == 0)
+    {
+        msgIniReload = "Konfigurationsdatei neu einlesen: %s";
+    }
+
+    LOG_INFO_TAG("INI-RELOAD", msgIniReload, configIniFileName);
+
+    LOG_INFO_TAG("INI-MQTT|1", "[INI-MQTT|1] Path=%s, Host=%s, Port=%s, User=%s, Password=***, Qos=%s, Cafile=%s",
         configMqttExe, configMqttHost, configMqttPort, configMqttUser, configMqttQos, configMqttCafile);
-        ts3Functions.logMessage(msg1a, LogLevel_INFO, "Plugin lh2mqtt", 0);
 
-    char msg1b[TS3LOG_BUFSIZE];
-        snprintf(msg1b, sizeof(msg1b), "[INI-MQTT|2] SendStart=%s, SendStop=%s, TopicStart=%s, TopicStop=%s",
-            configMqttSendStart, configMqttSendStop, configMqttTopicStart, configMqttTopicStop);
-        ts3Functions.logMessage(msg1b, LogLevel_INFO, "Plugin lh2mqtt", 0);
+    LOG_INFO_TAG("INI-MQTT|2", "[INI-MQTT|2] SendStart=%s, SendStop=%s, TopicStart=%s, TopicStop=%s",
+        configMqttSendStart, configMqttSendStop, configMqttTopicStart, configMqttTopicStop);
 
-    char msg2[TS3LOG_BUFSIZE];
-    snprintf(msg2, sizeof(msg2), "[INI-CHANNELTAB] ShowStart=%s, ShowStop=%s, ColorStart=%s, ColorStop=%s, PrefixStart=%s, PrefixStop=%s",
+    LOG_INFO_TAG("INI-CHANNELTAB", "[INI-CHANNELTAB] ShowStart=%s, ShowStop=%s, ColorStart=%s, ColorStop=%s, PrefixStart=%s, PrefixStop=%s",
         configLhShowStart, configLhShowStop, configLhColorStart, configLhColorStop, configLhPrefixStart, configLhPrefixStop);
-    ts3Functions.logMessage(msg2, LogLevel_INFO, "Plugin lh2mqtt", 0);
 
-    char msg3[TS3LOG_BUFSIZE];
-    snprintf(msg3, sizeof(msg3), "[INI-LOGGING] LogMqttMsg=%s", configLogMqttMsg);
-    ts3Functions.logMessage(msg3, LogLevel_INFO, "Plugin lh2mqtt", 0);
+    LOG_INFO_TAG("INI-LOGGING", "[INI-LOGGING] LogMqttMsg=%s", configLogMqttMsg);
 
-    char msg4[TS3LOG_BUFSIZE];
-    snprintf(msg4, sizeof(msg4), "[INI-GENERAL] Language=%s", configGeneralLanguage);
-    ts3Functions.logMessage(msg4, LogLevel_INFO, "Plugin lh2mqtt", 0);
+    LOG_INFO_TAG("INI-GENERAL", "[INI-GENERAL] Language=%s", configGeneralLanguage);
 
-    char msg5[TS3LOG_BUFSIZE];
-    snprintf(msg5, sizeof(msg5), "[INI-TELEGRAM] Enabled=%s, ApiKey=***, ChatId=%s, TS3-Name=%s", configTelegramEnabled, configTelegramChatId, configTelegramTs3ServerName);
-    ts3Functions.logMessage(msg5, LogLevel_INFO, "Plugin lh2mqtt", 0);
+    LOG_INFO_TAG("INI-TELEGRAM", "[INI-TELEGRAM] Enabled=%s, ApiKey=***, ChatId=%s, TS3-Name=%s",
+        configTelegramEnabled, configTelegramChatId, configTelegramTs3ServerName);
 
     telegram_init(configTelegramEnabled, configTelegramApiKey, configTelegramChatId, configTelegramTs3ServerName);
 
@@ -841,14 +976,7 @@ const char* ts3plugin_infoTitle()
  */
 void ts3plugin_infoData(uint64 serverConnectionHandlerID, uint64 id, enum PluginItemType type, char** data)
 {
-    char* name;
-
-    /// checkChar is the char that name needs to contain, so that name will be anonymized
-    const char checkChar = '*';
-    
-    // if name contains checkChar, then name is anonymized via anonymize_name(), otherwise it is simply the unmodified name
-    char nameAnonymized[ANONYMIZED_SIZE];
-    snprintf(nameAnonymized, PATH_BUFSIZE, "(anonym)");
+    char* name = NULL;
 
     /* For demonstration purpose, display the name of the currently selected server, channel or client. */
     switch (type) {
@@ -876,11 +1004,26 @@ void ts3plugin_infoData(uint64 serverConnectionHandlerID, uint64 id, enum Plugin
             return;
     }
 
-    anonymize_name(name, checkChar, "(anonym)", nameAnonymized, ANONYMIZED_SIZE);
+    const char* mqttNameFmt = "MQTT Name \"%s\"";
+    if (strcmp(configGeneralLanguage, "DE") == 0) {
+        mqttNameFmt = "MQTT-Name \"%s\"";
+    }
 
-    int sizeAnonBuf = ANONYMIZED_SIZE + 20;
-    *data = (char*)malloc(sizeAnonBuf * sizeof(char));                   /* Must be allocated in the plugin! */
-    snprintf(*data, sizeAnonBuf, "MQTT Name \"%s\"", nameAnonymized); /* bbCode is supported. HTML is not supported */
+    char displayName[ANONYMIZED_SIZE];
+    bool displayNameOk = FormatDisplayName(name, displayName, sizeof(displayName));
+    const char* shownName = displayNameOk ? displayName : "-";
+
+    size_t sizeAnonBuf = strlen(shownName) + 64;
+    *data = (char*)malloc(sizeAnonBuf);
+    if (*data != NULL) {
+        StrBuf sb;
+        strbuf_init(&sb, *data, sizeAnonBuf);
+        strbuf_appendf(&sb, mqttNameFmt, shownName);
+        if (sb.truncated) {
+            printf("PLUGIN: WARNING: %s: Info text truncated to %zu bytes\n", __func__, sizeAnonBuf);
+        }
+    }
+
     ts3Functions.freeMemory(name);
 }
 
@@ -953,15 +1096,26 @@ void ts3plugin_initMenus(struct PluginMenuItem*** menuItems, char** menuIcon)
 	 * e.g. for "test_plugin.dll", icon "1.png" is loaded from <TeamSpeak 3 Client install dir>\plugins\test_plugin\1.png
 	 */
 
+    const char* labelEdit = "&Edit configuration";
+    const char* labelReload = "&Reload configuration";
+    const char* labelAbout = "&About";
+
+    if (strcmp(configGeneralLanguage, "DE") == 0)
+    {
+        labelEdit = "Konfiguration &editieren";
+        labelReload = "Konfiguration &neu laden";
+        labelAbout = "&Info";
+    }
+
     BEGIN_CREATE_MENUS(3); /* IMPORTANT: Number of menu items must be correct! */
     //CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_CLIENT, MENU_ID_CLIENT_1, "Client item 1", "1.png");
     //CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_CLIENT, MENU_ID_CLIENT_2, "Client item 2", "2.png");
     //CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_CHANNEL, MENU_ID_CHANNEL_1, "Channel item 1", "1.png");
     //CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_CHANNEL, MENU_ID_CHANNEL_2, "Channel item 2", "2.png");
     //CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_CHANNEL, MENU_ID_CHANNEL_3, "Channel item 3", "3.png");
-    CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_GLOBAL, MENU_ID_GLOBAL_1, "Konfiguration &editieren", "config.png");
-    CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_GLOBAL, MENU_ID_GLOBAL_2, "Konfiguration &neu laden", "config_refresh.png");
-    CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_GLOBAL, MENU_ID_GLOBAL_3, "&Info", "about.png");
+    CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_GLOBAL, MENU_ID_GLOBAL_1, labelEdit, "config.png");
+    CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_GLOBAL, MENU_ID_GLOBAL_2, labelReload, "config_refresh.png");
+    CREATE_MENU_ITEM(PLUGIN_MENU_TYPE_GLOBAL, MENU_ID_GLOBAL_3, labelAbout, "about.png");
     END_CREATE_MENUS; /* Includes an assert checking if the number of menu items matched */
 
     /*
@@ -1223,13 +1377,6 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
     /* Demonstrate usage of getClientDisplayName */
     char name[512];
 
-    /// checkChar is the char that name needs to contain, so that name will be anonymized
-    const char checkChar = '*';
-    
-    // if name contains checkChar, then name is anonymized via anonymize_name(), otherwise it is simply the unmodified name
-    char nameAnonymized[ANONYMIZED_SIZE];
-    snprintf(nameAnonymized, PATH_BUFSIZE, "(anonym)");
-
     /* Query channel path and password of current server tab.
      * The password parameter can be NULL if the plugin does not want to receive the channel password.
      * Note: Channel password is only available if the user has actually used it when entering the channel. If a user has
@@ -1249,10 +1396,10 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
     char colorStart[PATH_BUFSIZE] = "";
     char colorStop[PATH_BUFSIZE]  = "";
     char prefix[PATH_BUFSIZE]     = "";
+    char displayName[ANONYMIZED_SIZE];
     if (ts3Functions.getClientDisplayName(serverConnectionHandlerID, clientID, name, 512) == ERROR_ok) {
 
-        // anonymyze if checkChar is recognized in name
-        anonymize_name(name, checkChar, "(anonym)", nameAnonymized, ANONYMIZED_SIZE);
+        bool displayNameOk = FormatDisplayName(name, displayName, sizeof(displayName));
 
         if (status == STATUS_TALKING) {
             printf("PLUGIN: --> %s is currently SENDING\n", name);
@@ -1281,26 +1428,17 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
             }
 
             if (atoi(configMqttSendStart) == 1) {
-
-                char mqttPort[PATH_BUFSIZE]   = "";
-                char mqttQos[PATH_BUFSIZE]    = "";
-                char mqttCafile[PATH_BUFSIZE] = "";
-
-                if (strlen(configMqttPort) > 0)
-                    snprintf(mqttPort, sizeof(mqttPort), "-p %s", configMqttPort);
-
-                if (strlen(configMqttQos) > 0)
-                    snprintf(mqttQos, sizeof(mqttQos), "-q %s", configMqttQos);
-
-                if (strlen(configMqttCafile) > 0)
-                    snprintf(mqttCafile, sizeof(mqttCafile), "--cafile \"%s\"", configMqttCafile);
-
-                if (strlen(configMqttUser) > 0)
-                    snprintf(msgShell, sizeof(msgShell), "\"%s\" -h %s %s -u %s -P %s -t %s %s -m \"%s\" %s", configMqttExe, configMqttHost, mqttPort, configMqttUser, configMqttPassword, configMqttTopicStart, mqttQos, nameAnonymized, mqttCafile);
-                else
-                    snprintf(msgShell, sizeof(msgShell), "\"%s\" -h %s %s -t %s %s -m \"%s\" %s", configMqttExe, configMqttHost, mqttPort, configMqttTopicStart, mqttQos, nameAnonymized, mqttCafile);
-
-                ExecuteCommandInBackground(msgShell, nameAnonymized, serverConnectionHandlerID, configMqttTopicStart); //modifiedString
+                if (displayNameOk && displayName[0] != '\0') {
+                    if (BuildMqttPublishCommand(msgShell, sizeof(msgShell), configMqttTopicStart, displayName)) {
+                        ExecuteCommandInBackground(msgShell, displayName, serverConnectionHandlerID, configMqttTopicStart);
+                    }
+                    else {
+                        printf("PLUGIN: ERROR: %s: MQTT start command exceeded buffer size (%zu bytes)\n", __func__, sizeof(msgShell));
+                    }
+                }
+                else {
+                    printf("PLUGIN: ERROR: %s: empty MQTT start display name\n", __func__);
+                }
             }
 
         } else {
@@ -1330,26 +1468,17 @@ void ts3plugin_onTalkStatusChangeEvent(uint64 serverConnectionHandlerID, int sta
             }
 
             if (atoi(configMqttSendStop) == 1) {
-
-                char mqttPort[PATH_BUFSIZE]   = "";
-                char mqttQos[PATH_BUFSIZE]    = "";
-                char mqttCafile[PATH_BUFSIZE] = "";
-
-                if (strlen(configMqttPort) > 0)
-                    snprintf(mqttPort, sizeof(mqttPort), "-p %s", configMqttPort);
-
-                if (strlen(configMqttQos) > 0)
-                    snprintf(mqttQos, sizeof(mqttQos), "-q %s", configMqttQos);
-
-                if (strlen(configMqttCafile) > 0)
-                    snprintf(mqttCafile, sizeof(mqttCafile), "--cafile \"%s\"", configMqttCafile);
-
-                if (strlen(configMqttUser) > 0)
-                    snprintf(msgShell, sizeof(msgShell), "\"%s\" -h %s %s -u %s -P %s -t %s %s -m \"%s\" %s", configMqttExe, configMqttHost, mqttPort, configMqttUser, configMqttPassword, configMqttTopicStop, mqttQos, nameAnonymized, mqttCafile);
-                else
-                    snprintf(msgShell, sizeof(msgShell), "\"%s\" -h %s %s -t %s %s -m \"%s\" %s", configMqttExe, configMqttHost, mqttPort, configMqttTopicStop, mqttQos, nameAnonymized, mqttCafile);
-
-                ExecuteCommandInBackground(msgShell, nameAnonymized, serverConnectionHandlerID, configMqttTopicStop); //modifiedString
+                if (displayNameOk && displayName[0] != '\0') {
+                    if (BuildMqttPublishCommand(msgShell, sizeof(msgShell), configMqttTopicStop, displayName)) {
+                        ExecuteCommandInBackground(msgShell, displayName, serverConnectionHandlerID, configMqttTopicStop);
+                    }
+                    else {
+                        printf("PLUGIN: ERROR: %s: MQTT stop command exceeded buffer size (%zu bytes)\n", __func__, sizeof(msgShell));
+                    }
+                }
+                else {
+                    printf("PLUGIN: ERROR: %s: empty MQTT stop display name\n", __func__);
+                }
             }
         }
     }
@@ -1616,12 +1745,13 @@ void ts3plugin_onMenuItemEvent(uint64 serverConnectionHandlerID, enum PluginMenu
                             const char* platform = "Linux";
                         #endif
 
+                        const char* buildStamp = __DATE__ " " __TIME__;
                         if (strcmp(configGeneralLanguage, "DE") == 0)
-                            snprintf(content, sizeof(content), "%s - TeamSpeak 3 %s Plugin\n\n%s\n\nAutor: \t\t%s\nPlugin Version: \t%s\nTS3 API Version: \t%d\nCopyright: \t%s\nLizenz: \t\tLGPL\n\nQuellcode:\nhttps://github.com/Little-Ben/ts3client-pluginsdk-lh2mqtt\n\nKonfigurationsdatei:\n%s", ts3plugin_name(), platform, ts3plugin_description(),
-                                 ts3plugin_author(), ts3plugin_version(), ts3plugin_apiVersion(), year, configIniFileName);
+                            snprintf(content, sizeof(content), "%s - TeamSpeak 3 %s Plugin\n\n%s\n\nAutor: \t\t%s\nPlugin Version: \t%s\nKompiliert: \t%s\nTS3 API Version: \t%d\nCopyright: \t%s\nLizenz: \t\tLGPL\n\nQuellcode:\nhttps://github.com/Little-Ben/ts3client-pluginsdk-lh2mqtt\n\nKonfigurationsdatei:\n%s", ts3plugin_name(), platform, ts3plugin_description(),
+                                ts3plugin_author(), ts3plugin_version(), buildStamp, ts3plugin_apiVersion(), year, configIniFileName);
                         else
-                            snprintf(content, sizeof(content), "%s - TeamSpeak 3 %s plugin\n\n%s\n\nAuthor: \t\t%s\nPlugin version: \t%s\nTS3 API version: \t%d\nCopyright: \t%s\nLicense: \t\tLGPL\n\nSource code:\nhttps://github.com/Little-Ben/ts3client-pluginsdk-lh2mqtt\n\nConfig file:\n%s", ts3plugin_name(), platform, ts3plugin_description(),
-                                 ts3plugin_author(), ts3plugin_version(), ts3plugin_apiVersion(), year, configIniFileName);
+                            snprintf(content, sizeof(content), "%s - TeamSpeak 3 %s plugin\n\n%s\n\nAuthor: \t\t%s\nPlugin version: \t%s\nCompiled: \t%s\nTS3 API version: \t%d\nCopyright: \t%s\nLicense: \t\tLGPL\n\nSource code:\nhttps://github.com/Little-Ben/ts3client-pluginsdk-lh2mqtt\n\nConfig file:\n%s", ts3plugin_name(), platform, ts3plugin_description(),
+                                ts3plugin_author(), ts3plugin_version(), buildStamp, ts3plugin_apiVersion(), year, configIniFileName);
 
                         #ifdef _WIN32
                             LPWSTR wideStr = ConvertToUnicode(content);
@@ -1725,41 +1855,42 @@ void ExecuteCommandInBackground(const char* command, const char* name, uint64 se
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         //ts3Functions.logMessage(command, LogLevel_INFO, "Plugin lh2mqtt", serverConnectionHandlerID);
-        char msg[CHANNELINFO_BUFSIZE];
-        if (strlen(name) > 0) {
+        if (name[0] != '\0') {
             if (atoi(configLogMqttMsg) == 1)
             {
-                snprintf(msg, sizeof(msg), "[MQTT] Topic=%s, Msg=%s", topic, name);
-                ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", serverConnectionHandlerID);
-                printf("PLUGIN: LOG MQTT MSG: %s\n",msg);
+                LOG_INFO_HANDLER(serverConnectionHandlerID, "MQTT", "Topic=%s, Msg=%s", topic, name);
+                printf("PLUGIN: LOG MQTT MSG: Topic=%s, Msg=%s\n", topic, name);
             }
             else
             {
                 printf("PLUGIN: NO LOG MQTT MSG: %s\n", name);
             }
         }
-    } else {
+    }
+    else {
         DWORD error = GetLastError();
-        char  errorMsg[1024];
-        snprintf(errorMsg, sizeof(errorMsg), "Fehler(%d) beim Ausfuehren des Befehls: %s", error, command);
-        ts3Functions.logMessage(errorMsg, LogLevel_ERROR, "Plugin lh2mqtt", serverConnectionHandlerID);
-        printf("PLUGIN: ERROR(%d): could not run command: %s\n", error, command);
+
+        const char* logCmdExecErr = "Error(%lu) executing command: %s";
+        if (strcmp(configGeneralLanguage, "DE") == 0)
+        {
+            logCmdExecErr = "Fehler(%lu) beim Ausfuehren des Befehls: %s";
+        }
+        LOG_ERROR_HANDLER(serverConnectionHandlerID, "CMD-EXEC", logCmdExecErr, (unsigned long)error, command);
+        printf("PLUGIN: ERROR(%lu): could not run command: %s\n", (unsigned long)error, command);
     }
     FreeWideString(wideStr);
 #else
     //printf("PLUGIN EXEC: %s\n", command);    // do NOT output, otherwise MQTT password might be leaked
     int ret = system(command);
     if (ret != 0) {
-        printf("PLUGIN EXEC: ERROR: shell command execution failed, code: %d\n",ret);
+        printf("PLUGIN EXEC: ERROR: shell command execution failed, code: %d\n", ret);
     }
-    
-    char msg[CHANNELINFO_BUFSIZE];
+
     if (strlen(name) > 0) {
         if (atoi(configLogMqttMsg) == 1)
         {
-            snprintf(msg, sizeof(msg), "[MQTT] Topic=%s, Msg=%s", configMqttTopicStart, name);
-            ts3Functions.logMessage(msg, LogLevel_INFO, "Plugin lh2mqtt", serverConnectionHandlerID);
-            printf("PLUGIN: LOG MQTT MSG: %s\n",msg);
+            LOG_INFO_HANDLER(serverConnectionHandlerID, "MQTT", "Topic=%s, Msg=%s", topic, name);
+            printf("PLUGIN: LOG MQTT MSG: Topic=%s, Msg=%s\n", topic, name);
         }
         else
         {
@@ -1827,7 +1958,11 @@ void FreeWideString(LPWSTR str)
 void CreateDefaultIniFile(const char* fileName)
 {
     FILE* datei = NULL;
-    char* random_hex = GetRandomHex(7);
+    char randomHex[8]; // 7 hex chars+ '\0'
+    if (!str_random_hex(randomHex, sizeof(randomHex), 7)) {
+        // Fallback
+        snprintf(randomHex, sizeof(randomHex), "0000000");
+    }
     char topicStart[100];
     char topicStop[100];
 
@@ -1908,13 +2043,12 @@ void CreateDefaultIniFile(const char* fileName)
             fprintf(datei, "CAFILE=\n");
             fprintf(datei, "SEND_START=0\n");
             fprintf(datei, "SEND_STOP=0\n");
-            if (random_hex != NULL)
+            if (randomHex[0] != '\0')
             {
-                snprintf(topicStart, sizeof(topicStart), "TOPIC_START=lh2mqtt/%s/start\n", random_hex);
+                snprintf(topicStart, sizeof(topicStart), "TOPIC_START=lh2mqtt/%s/start\n", randomHex);
                 fprintf(datei, "%s", topicStart);
-                snprintf(topicStop, sizeof(topicStop), "TOPIC_STOP=lh2mqtt/%s/stop\n", random_hex);
+                snprintf(topicStop, sizeof(topicStop), "TOPIC_STOP=lh2mqtt/%s/stop\n", randomHex);
                 fprintf(datei, "%s", topicStop);
-                free(random_hex);
             }
             fprintf(datei, "\n");
 
@@ -1975,53 +2109,4 @@ char* GetCurrDate(const char* format)
     }
 
     return dateStr;
-}
-
-// Get a rondom hex number with given length
-// Caller needs to free returning string's memory
-char* GetRandomHex(int length) {
-    if (length <= 0) {
-        return NULL;
-    }
-
-    char hex_chars[] = "0123456789ABCDEF";
-    char* hex_string = (char*)malloc((length + 1) * sizeof(char));
-
-    if (hex_string == NULL) {
-        return NULL; // Error
-    }
-
-    srand((unsigned int)time(NULL)); // init random number generator with current time
-
-    for (int i = 0; i < length; i++) {
-        int random_index = rand() % 16; // choose a random index postion for current hex position
-        hex_string[i] = hex_chars[random_index];
-    }
-
-    hex_string[length] = '\0'; // null terminating the string
-
-    return hex_string;
-}
-
-void anonymize_name(const char *input, char check, const char *replacement, char *out, size_t out_size) {
-    int found = 0;
-
-    // check if checkChar is in input
-    for (size_t i = 0; input[i] != '\0'; i++) {
-        if (input[i] == check) {
-            found = 1;
-            break;
-        }
-    }
-
-    const char *source = found ? replacement : input;
-
-    // copy to buffer using out_size
-    size_t i = 0;
-    while (source[i] != '\0' && i < out_size - 1) { // space for null terminator
-        out[i] = source[i];
-        i++;
-    }
-    out[i] = '\0'; // null terminating the string
-
 }

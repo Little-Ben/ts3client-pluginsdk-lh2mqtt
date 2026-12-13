@@ -196,6 +196,8 @@
     <ClCompile Include="ini_wrapper.c" />
     <ClCompile Include="ini.c" />
     <ClCompile Include="plugin.c" />
+    <ClCompile Include="str_helper.c" />
+    <ClCompile Include="str_helper.h" />
     <ClCompile Include="telegram.c" />
   </ItemGroup>
   <ItemGroup>

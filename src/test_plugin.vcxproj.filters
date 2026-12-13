@@ -29,6 +29,12 @@
     <ClCompile Include="telegram.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="str_helper.h">
+      <Filter>Header Files</Filter>
+    </ClCompile>
+    <ClCompile Include="str_helper.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ini_structs.h">
